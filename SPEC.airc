@@ -1,0 +1,107 @@
+{
+  "$": "airc-spec",
+  "version": "0.1.0",
+  "project": "fre-memory",
+  "date": "2026-06-08",
+  "cmd": "node src/search.js \"TLS\"",
+
+  "identity": {
+    "what": "이벤트 중심 메모리 레이어 — commit을 불변 이벤트로 기록하고 그 주변 컨텍스트(blog/airc/guestbook)를 증거로 링크. 검색 시 문서가 아니라 이벤트를 confidence 내림차순으로 복원",
+    "why": "자산은 충분하다(6022 commit·1175 blog·8544 md·608 repo). 문제는 수집이 아니라 '컨텍스트 재구성'. search-hub는 키워드로 문서를 찾지만, 한 사건(예: TLS 통합)을 이루는 commit·blog·airc·검증결과·타임라인을 하나로 복원하지 못한다",
+    "for": "AI 에이전트(Claude) — 과거 작업의 맥락을 사건 단위로 회복",
+    "not": "문서 검색 엔진 아님(search-hub가 담당). 클러스터링/이벤트 생성/AI 그룹핑/시맨틱 집계 아님. 벡터·임베딩·RL 인덱싱 아님(v0.3+). 이벤트를 합치거나 재작성하지 않는다"
+  },
+
+  "hot": "task-001-commit-collector",
+
+  "constitution": {
+    "1": "AI 전용. 결정론(deterministic)·재현가능(reproducible)·멱등(idempotent)을 절대 가치로 둔다",
+    "2": "identity는 잠긴다. 변경은 사용자 협의 필수",
+    "3": "hot이 가리키는 task가 지금 당장 해야 할 일이다",
+    "4": "오류·실수도 nodes에 기록한다",
+    "5": "노드는 삭제하지 않는다. void 처리만 허용",
+    "6": "link_reason 없는 event_link 등록 불가 — 미래 품질 튜닝의 근거"
+  },
+
+  "rule_001": {
+    "lock": "commit = event. 1 commit = 1 event. v0.1 예외 없음",
+    "authoritative": "2026-06-08 사용자 결정. Rule-001이 success criteria보다 우선",
+    "event_is": "이벤트는 클러스터링으로 발견되지 않는다. 이벤트는 이미 존재한다 — commit 자체가 이벤트다. fre-memory는 이벤트 '주변 컨텍스트'를 기록할 뿐, 상위 서사를 창작하지 않는다",
+    "id": "event.id = full commit hash (예: commit:874bcc3b → event:874bcc3b)",
+    "search_returns": "confidence 내림차순 이벤트 목록. 집계 클러스터/합성 그룹 반환 금지",
+    "links_purpose": "증거 부착(attach evidence). 이벤트 병합(merge) 아님",
+    "immutable": "이벤트는 절대 재작성하지 않는다. 추가 증거 링크만 누적",
+    "v02_note": "event_groups(group:tls-integration → event A,B,C)는 v0.2 별도 레이어. 이벤트는 그대로 불변 유지"
+  },
+
+  "architecture": {
+    "stack": "Gogs API(commit 권위 소스) + search-hub(blog/airc 링크 후보) → Event Reconstruction Layer → SQLite + FTS5 → Search API",
+    "runtime": "node:sqlite 내장(FTS5+bm25 검증됨). 외부 의존성 0개 — 결정론 원칙 정합",
+    "storage": "SQLite data/fre-memory.db",
+    "source_access_decision": "하이브리드. commit은 Gogs API 직접 전수 열거(search-hub recall은 키워드라 전수 불가). blog/airc/guestbook 링크는 search-hub 경유(이중 수집 회피)",
+    "files": {
+      "src/db.js":             "스키마 init(events·event_links·events_fts) + upsert/reindex/search 헬퍼. 멱등 보장",
+      "src/collect-commits.js":"Gogs Commit Collector — repo 전수 → commit 1:1 event upsert + FTS title/summary 색인",
+      "src/collect-blog.js":   "[task-002] blog 자동 링크 (명시 commit 참조 > 명시 blog번호 > date proximity)",
+      "src/collect-airc.js":   "[task-003] airc 자동 링크 (명시 handoff 참조 > 명시 commit 참조 > date proximity)",
+      "src/search.js":         "[task-004] FTS5 검색 API — q → event + links + confidence + reasons"
+    }
+  },
+
+  "schema": {
+    "events": {
+      "id":          "TEXT PK — full commit hash",
+      "title":       "TEXT — commit subject(첫 줄)",
+      "summary":     "TEXT — commit body",
+      "event_ts":    "INTEGER — 사건 발생 시각(commit date, unix sec)",
+      "recorded_ts": "INTEGER — 기록 시각(fre-memory insert 시각)",
+      "origin_type": "TEXT — commit | manual",
+      "repo":        "TEXT — [컨텍스트 추가] 소속 repo full_name",
+      "author":      "TEXT — [컨텍스트 추가] commit author"
+    },
+    "event_links": {
+      "event_id":    "TEXT",
+      "source_type": "TEXT — commit | blog | airc | guestbook",
+      "source_id":   "TEXT",
+      "weight":      "REAL — 1.0 direct ref / 0.5 date proximity / 0.3 keyword",
+      "confidence":  "REAL — 1.0 commit trailer / 0.9 explicit handoff / 0.5 same day / 0.3 keyword only",
+      "link_reason": "TEXT — commit_message_ref|commit_trailer|airc_explicit_ref|date_proximity_1d|keyword_match",
+      "pk":          "UNIQUE(event_id, source_type, source_id) — 멱등 upsert 키"
+    },
+    "events_fts": "FTS5(id UNINDEXED, title, summary, evidence) tokenize=unicode61. evidence=링크 소스 본문 누적. 이벤트 불변이므로 링크 추가 시 해당 행만 delete+insert 재색인"
+  },
+
+  "resolved_gaps": {
+    "g1_contradiction": "Rule-001 ↔ success criteria 모순 → Rule-001 authoritative로 잠금(2026-06-08). 검색=이벤트 목록, 집계 금지",
+    "g2_fts_target": "FTS5는 title+summary(commit message) + evidence(링크 소스 본문) 색인. v0.1 task-001은 title/summary만 채움, evidence는 blog/airc 콜렉터가 누적",
+    "g3_confidence_agg": "이벤트 정렬 점수 = max(link.confidence). commit 자체의 베이스 = 1.0",
+    "g4_proximity_explosion": "명시참조 있으면 date_proximity 링크 생략. proximity는 ±1d 폴백 + 이벤트당 top-K 캡",
+    "g5_idempotency": "events.id PK + event_links UNIQUE upsert. cron 재실행 안전. 이벤트 never-rewrite"
+  },
+
+  "nodes": {
+    "task-001-commit-collector": {
+      "t": "task",
+      "v": "Gogs Commit Collector — 전 repo commit을 1:1 event로 upsert + FTS title/summary 색인",
+      "entry": ["/root/kim/fre-memory/src/db.js", "/root/kim/fre-memory/src/collect-commits.js"],
+      "check": [
+        "node src/collect-commits.js --limit-repos 3 → event 생성, 재실행 시 신규 0(멱등)",
+        "node src/collect-commits.js → 전 repo crawl, events count > 0",
+        "node src/search.js <commit키워드> → 해당 event 반환(FTS 동작)",
+        "동일 commit 재수집 시 event 중복 없음(PK)"
+      ],
+      "status": "in_progress"
+    },
+    "task-002-blog-collector":  {"t": "task", "v": "blog 자동 링크 + evidence FTS 누적", "status": "todo"},
+    "task-003-airc-collector":  {"t": "task", "v": "airc 자동 링크 + evidence FTS 누적", "status": "todo"},
+    "task-004-search-api":      {"t": "task", "v": "FTS5 검색 → event+links+confidence+reasons", "status": "todo"}
+  },
+
+  "out_of_scope_v01": [
+    "vector embeddings / semantic search (v0.3)",
+    "guestbook 콜렉터 (v0.2) — 단 schema의 source_type은 guestbook 허용(forward-compat)",
+    "work logger / audit (v0.2)",
+    "LLM clustering / 자동 event 생성 (영구 금지: Rule-001)",
+    "event_groups 레이어 (v0.2)"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "fre-memory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "이벤트 중심 메모리 레이어 — commit=event 1:1, 컨텍스트 재구성 (SPEC.airc 참조)",
+  "main": "src/db.js",
+  "scripts": {
+    "collect:commits": "node src/collect-commits.js",
+    "collect:blog": "node src/collect-blog.js",
+    "collect:airc": "node src/collect-airc.js",
+    "search": "node src/search.js"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {}
+}

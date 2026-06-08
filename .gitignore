@@ -1,0 +1,12 @@
+# 파생 데이터 — 콜렉터로 재생성 가능 (커밋 금지)
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# 수집 중 임시 clone (clone→log→삭제 순환)
+/tmp/fremem-clones/
+
+node_modules/
+*.log
+.DS_Store
