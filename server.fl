@@ -1,0 +1,124 @@
+;; fre-memory v0.1 — 이벤트 중심 메모리 레이어
+;; commit = event 1:1 | 검색어 → 사건 복원
+;; FreeLang v11.10.x
+
+(define PORT  (?? (str-to-num (env-get "PORT")) 40070))
+(define DB    {:host "localhost" :user "kim" :password "kim_pass_2026" :database "fre_memory"})
+
+;; ── DB 초기화 ──────────────────────────────────────────────────────────────
+(defn init-db []
+  (mariadb_exec DB "CREATE DATABASE IF NOT EXISTS fre_memory CHARACTER SET utf8mb4")
+  (mariadb_exec DB
+    "CREATE TABLE IF NOT EXISTS events (
+      id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+      ts         BIGINT NOT NULL,
+      content    TEXT NOT NULL,
+      keywords   TEXT NOT NULL,
+      source     VARCHAR(100) DEFAULT 'manual',
+      session_id VARCHAR(100) DEFAULT NULL,
+      created_at DATETIME DEFAULT NOW()
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4")
+  (println "[fre-memory] DB 초기화 완료"))
+
+;; ── 헬퍼 ──────────────────────────────────────────────────────────────────
+(defn extract-keywords [$content]
+  ;; 단어 분리 → 3자 이상 → 중복 제거 → 최대 20개
+  (let [$words (str-split $content " ")
+        $long  (filter (fn [$w] (> (length (str-trim $w)) 2)) $words)
+        $uniq  (take 20 $long)]
+    (str-join "," $uniq)))
+
+(defn row-to-event [$row]
+  {:id        (get $row "id")
+   :ts        (get $row "ts")
+   :content   (get $row "content")
+   :keywords  (str-split (?? (get $row "keywords") "") ",")
+   :source    (?? (get $row "source") "manual")
+   :session_id (get $row "session_id")
+   :created_at (get $row "created_at")})
+
+;; ── 핵심 함수 ─────────────────────────────────────────────────────────────
+(defn commit-event [$content $source $session-id]
+  ;; 이벤트 저장 (commit = event 1:1)
+  (let [$ts   (now-ms)
+        $kw   (extract-keywords $content)]
+    (mariadb_exec DB
+      "INSERT INTO events (ts, content, keywords, source, session_id) VALUES (?,?,?,?,?)"
+      [$ts $content $kw $source $session-id])
+    {:ok true :ts $ts :keywords (str-split $kw ",")}))
+
+(defn recall-events [$query $limit]
+  ;; 검색어 → 사건 복원
+  (let [$like  (str "%" $query "%")
+        $rows  (mariadb_query DB
+                 "SELECT * FROM events
+                  WHERE content LIKE ? OR keywords LIKE ?
+                  ORDER BY ts DESC LIMIT ?"
+                 [$like $like $limit])]
+    (map row-to-event $rows)))
+
+(defn recent-events [$limit]
+  (let [$rows (mariadb_query DB
+                "SELECT * FROM events ORDER BY ts DESC LIMIT ?"
+                [$limit])]
+    (map row-to-event $rows)))
+
+(defn delete-event [$id]
+  (mariadb_exec DB "DELETE FROM events WHERE id=?" [$id])
+  {:ok true :deleted $id})
+
+;; ── 라우트 ────────────────────────────────────────────────────────────────
+
+;; GET /health
+(server-get "/health"
+  (fn [$req]
+    (server-json {:ok true :service "fre-memory" :version "0.1" :port PORT})))
+
+;; POST /commit — 이벤트 저장
+;; body: {content, source?, session_id?}
+(server-post "/commit"
+  (fn [$req]
+    (let [$body    (get $req "body")
+          $content (?? (get $body "content") "")
+          $source  (?? (get $body "source") "manual")
+          $sid     (?? (get $body "session_id") nil)]
+      (if (= $content "")
+        (server-status 400 (json-str {:error "content 필수"}))
+        (server-json (commit-event $content $source $sid))))))
+
+;; GET /recall?q=검색어&limit=20 — 검색어로 사건 복원
+(server-get "/recall"
+  (fn [$req]
+    (let [$q     (?? (server-req-query $req "q") "")
+          $limit (str-to-num (?? (server-req-query $req "limit") "20"))]
+      (if (= $q "")
+        (server-status 400 (json-str {:error "q 파라미터 필수"}))
+        (server-json {:ok true :q $q :events (recall-events $q $limit)})))))
+
+;; GET /recent?limit=20 — 최근 이벤트
+(server-get "/recent"
+  (fn [$req]
+    (let [$limit (str-to-num (?? (server-req-query $req "limit") "20"))]
+      (server-json {:ok true :events (recent-events $limit)}))))
+
+;; DELETE /events/:id — 이벤트 삭제
+(server-delete "/events/:id"
+  (fn [$req]
+    (let [$id (str-to-num (server-req-param $req "id"))]
+      (server-json (delete-event $id)))))
+
+;; GET /stats — 통계
+(server-get "/stats"
+  (fn [$req]
+    (let [$total  (get (mariadb_one DB "SELECT COUNT(*) AS n FROM events" []) "n")
+          $today  (get (mariadb_one DB
+                        "SELECT COUNT(*) AS n FROM events WHERE DATE(created_at)=CURDATE()" []) "n")
+          $oldest (mariadb_one DB "SELECT created_at FROM events ORDER BY ts ASC LIMIT 1" [])]
+      (server-json {:total $total :today $today
+                    :oldest (if $oldest (get $oldest "created_at") nil)}))))
+
+;; ── 시작 ──────────────────────────────────────────────────────────────────
+(init-db)
+(println (str "[fre-memory] v0.1 — port " PORT))
+(println "[fre-memory] commit=event 1:1 | 검색어→사건 복원")
+(server-start PORT)

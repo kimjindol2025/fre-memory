@@ -1,0 +1,14 @@
+{
+  "name": "fre-memory",
+  "version": "0.1.0",
+  "language": "FreeLang v11",
+  "status": "todo",
+  "description": "이벤트 중심 메모리 레이어 — commit=event 1:1, 검색어→사건 복원",
+  "ports": [40070],
+  "dependencies": ["mariadb"],
+  "entry": "server.fl",
+  "commands": {
+    "start": "node /home/kimjin/freelang-v11/bootstrap.js run server.fl",
+    "dev": "FL_DEV=1 node /home/kimjin/freelang-v11/bootstrap.js run server.fl"
+  }
+}
