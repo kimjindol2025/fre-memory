@@ -2,13 +2,16 @@
 ;; commit = event 1:1 | 검색어 → 사건 복원
 ;; FreeLang v11.10.x
 
-(define PORT  (?? (str-to-num (env-get "PORT")) 40070))
-(define DB    {:host "localhost" :user "kim" :password "kim_pass_2026" :database "fre_memory"})
+(define PORT 40070)
+(define DB_HOST (or (env-get "DB_HOST") "localhost"))
+(define DB_USER (or (env-get "DB_USER") "kim"))
+(define DB_PASS (or (env-get "DB_PASS") "kim_pass_2026"))
+(define DB_NAME (or (env-get "DB_NAME") "fre_memory"))
+(define DB (mariadb-connect DB_HOST DB_USER DB_PASS DB_NAME))
 
 ;; ── DB 초기화 ──────────────────────────────────────────────────────────────
 (defn init-db []
-  (mariadb_exec DB "CREATE DATABASE IF NOT EXISTS fre_memory CHARACTER SET utf8mb4")
-  (mariadb_exec DB
+  (mariadb-exec DB
     "CREATE TABLE IF NOT EXISTS events (
       id         BIGINT AUTO_INCREMENT PRIMARY KEY,
       ts         BIGINT NOT NULL,
@@ -42,7 +45,7 @@
   ;; 이벤트 저장 (commit = event 1:1)
   (let [$ts   (now-ms)
         $kw   (extract-keywords $content)]
-    (mariadb_exec DB
+    (mariadb-exec DB
       "INSERT INTO events (ts, content, keywords, source, session_id) VALUES (?,?,?,?,?)"
       [$ts $content $kw $source $session-id])
     {:ok true :ts $ts :keywords (str-split $kw ",")}))
@@ -50,7 +53,7 @@
 (defn recall-events [$query $limit]
   ;; 검색어 → 사건 복원
   (let [$like  (str "%" $query "%")
-        $rows  (mariadb_query DB
+        $rows  (mariadb-query DB
                  "SELECT * FROM events
                   WHERE content LIKE ? OR keywords LIKE ?
                   ORDER BY ts DESC LIMIT ?"
@@ -58,13 +61,13 @@
     (map row-to-event $rows)))
 
 (defn recent-events [$limit]
-  (let [$rows (mariadb_query DB
+  (let [$rows (mariadb-query DB
                 "SELECT * FROM events ORDER BY ts DESC LIMIT ?"
                 [$limit])]
     (map row-to-event $rows)))
 
 (defn delete-event [$id]
-  (mariadb_exec DB "DELETE FROM events WHERE id=?" [$id])
+  (mariadb-exec DB "DELETE FROM events WHERE id=?" [$id])
   {:ok true :deleted $id})
 
 ;; ── 라우트 ────────────────────────────────────────────────────────────────
@@ -110,10 +113,10 @@
 ;; GET /stats — 통계
 (server-get "/stats"
   (fn [$req]
-    (let [$total  (get (mariadb_one DB "SELECT COUNT(*) AS n FROM events" []) "n")
-          $today  (get (mariadb_one DB
+    (let [$total  (get (mariadb-one DB "SELECT COUNT(*) AS n FROM events" []) "n")
+          $today  (get (mariadb-one DB
                         "SELECT COUNT(*) AS n FROM events WHERE DATE(created_at)=CURDATE()" []) "n")
-          $oldest (mariadb_one DB "SELECT created_at FROM events ORDER BY ts ASC LIMIT 1" [])]
+          $oldest (mariadb-one DB "SELECT created_at FROM events ORDER BY ts ASC LIMIT 1" [])]
       (server-json {:total $total :today $today
                     :oldest (if $oldest (get $oldest "created_at") nil)}))))
 
