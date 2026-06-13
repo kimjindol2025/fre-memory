@@ -1,0 +1,29 @@
+FREEDOC {
+  version: 2
+  spec: "2026-05"
+}
+
+IDENTITY {
+  what: fre-memory
+  domain: memory_layer
+  stack: freelang_v11
+  purpose: event_driven_memory_api
+}
+
+POSITION {
+  status: done
+  stage: "production"
+  current: "v0.1 이벤트 메모리 레이어 완성"
+  next: [search_ranking_improvement, export_api]
+}
+
+MAP {
+  entry: server.fl
+  tool: build-events.js
+}
+
+FIXED {
+  port: 40070
+  db: mariadb_fre_memory
+  features: [commit, recall, recent, stats, delete]
+}
