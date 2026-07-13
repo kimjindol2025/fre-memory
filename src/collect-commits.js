@@ -6,13 +6,16 @@
 // 기본 브랜치 최신 30개만 반환한다(2026-06-08 실측). 전체 이력의 권위 소스는 git 뿐.
 // partial clone(--filter)도 서버 미지원. → bare clone → git log → 삭제 순환(디스크 피크 ≈ repo 1개).
 //
-// 멱등: 동일 commit 은 PK로 무시. 재개: collector_state(repo_done:<full>)로 완료 repo skip.
+// 멱등: 동일 commit 은 PK로 무시.
+// 증분(2026-07-13, history-os task-001): repo_done:<full> 마커(에폭초)와 Gogs updated_at 비교 —
+//   마커 >= updated_unix 면 skip(변경 없음), 아니면 재크롤(PK dedup이 중복 흡수).
+//   이전에는 마커 존재만으로 영구 skip → 1회성 전수 크롤러였음(6/11 완주 후 신규 커밋 수집 불가가 G1의 실원인).
 //
 // 사용:
-//   node src/collect-commits.js                  # 전 repo crawl (재개)
+//   node src/collect-commits.js                  # 전 repo 증분 crawl
 //   node src/collect-commits.js --limit-repos 3  # 앞 N개만 (검증용)
 //   node src/collect-commits.js --repo kim/foo   # 특정 repo 1개
-//   node src/collect-commits.js --reset-repo kim/foo  # 해당 repo 재수집 허용
+//   node src/collect-commits.js --reset-repo kim/foo  # 해당 repo 강제 재수집
 
 const https = require('node:https');
 const fs = require('node:fs');
@@ -45,7 +48,10 @@ function listRepos(token) {
         try {
           const j = JSON.parse(d);
           if (!Array.isArray(j)) return reject(new Error('repos 응답이 배열 아님'));
-          resolve(j.map((r) => r.full_name));
+          resolve(j.map((r) => ({
+            name: r.full_name,
+            updatedUnix: Math.floor(Date.parse(r.updated_at || 0) / 1000) || 0,
+          })));
         } catch (e) { reject(e); }
       });
     });
@@ -113,7 +119,7 @@ async function main() {
 
   let repos;
   if (onlyRepo) {
-    repos = [onlyRepo];
+    repos = [{ name: onlyRepo, updatedUnix: Infinity }]; // 지정 repo는 항상 크롤
   } else {
     console.log('[collect-commits] repo 열거 중...');
     repos = await listRepos(token);
@@ -123,8 +129,9 @@ async function main() {
 
   let totInserted = 0, totExisting = 0, done = 0, skipped = 0, errs = 0;
   for (let i = 0; i < repos.length; i++) {
-    const name = repos[i];
-    if (db.getState(database, 'repo_done:' + name)) {
+    const { name, updatedUnix } = repos[i];
+    const marker = db.getState(database, 'repo_done:' + name);
+    if (marker && Number(marker) >= updatedUnix) {
       skipped++;
       continue;
     }
