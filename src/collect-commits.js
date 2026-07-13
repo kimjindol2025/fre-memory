@@ -144,6 +144,8 @@ async function main() {
       errs++;
       console.log(`[${i + 1}/${repos.length}] ${name}: ERROR ${String(e.message).slice(0, 120)}`);
     }
+    // gogs(73) 보호 스로틀 — 2026-07-13 대량 크롤 직후 73 무응답 사고. 클론 사이 간격 강제.
+    await new Promise((res) => setTimeout(res, parseInt(process.env.CRAWL_THROTTLE_MS || '5000', 10)));
   }
 
   const total = database.prepare('SELECT COUNT(*) AS n FROM events').get().n;
